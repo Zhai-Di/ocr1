@@ -62,6 +62,7 @@ func (repgen *reportGenerationState) messageObserveReq(msg MessageObserveReq, se
 		return
 	}
 
+	// 注意下面repgen.followerState.r是根据msg.Round来设置的
 	repgen.followerState.r = msg.Round
 
 	// msg.Round>0, because msg.Round>repgen.followerState.r, and the initial
@@ -182,6 +183,16 @@ func (repgen *reportGenerationState) messageReportReq(msg MessageReportReq, send
 			"msg":   msg,
 		})
 		return
+	}
+
+	// Debug output: log each observation value
+	for i, aso := range msg.AttributedSignedObservations {
+		repgen.logger.Debug("Observation value", commontypes.LogFields{
+			"round":    repgen.followerState.r,
+			"observer": aso.Observer,
+			"index":    i,
+			"value":    aso.SignedObservation.Observation.RawObservation().String(),
+		})
 	}
 
 	if repgen.shouldReport(msg.AttributedSignedObservations) {
@@ -580,6 +591,7 @@ func (repgen *reportGenerationState) verifyReportReq(msg MessageReportReq) error
 			} else {
 				counted[obs.Observer] = true
 			}
+			// OCR协议中的签名和验签都是使用的off-chain key pair吗？
 			observerOffchainPublicKey := repgen.config.OracleIdentities[obs.Observer].OffchainPublicKey
 			if err := obs.SignedObservation.Verify(repgen.followerReportContext(), observerOffchainPublicKey); err != nil {
 				return errors.Errorf("invalid signed observation: %s", err)

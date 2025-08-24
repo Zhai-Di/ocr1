@@ -81,6 +81,7 @@ type reportGenerationState struct {
 
 type leaderState struct {
 	// r is the current round within the epoch
+	// 感觉ocr协议中的r是由leader来控制的
 	r uint8
 
 	// observe contains the observations received so far
@@ -120,6 +121,8 @@ type followerState struct {
 	// completedRound tracks whether the current oracle has completed the current
 	// round
 	completedRound bool
+
+	// followerState中没有phase字段
 }
 
 // Run starts the event loop for the report-generation protocol

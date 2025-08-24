@@ -95,6 +95,7 @@ func (repgen *reportGenerationState) messageObserve(msg MessageObserve, sender c
 		return
 	}
 
+	// 在执行检查时，将msg.Round和repgen.leaderState.r进行比较
 	if msg.Round != repgen.leaderState.r {
 		repgen.logger.Debug("Got MessageObserve for wrong round", commontypes.LogFields{
 			"round":    repgen.leaderState.r,
@@ -137,10 +138,12 @@ func (repgen *reportGenerationState) messageObserve(msg MessageObserve, sender c
 		"msgRound": msg.Round,
 	})
 
+	// 注意repgen.leaderState.observe是一个map，key是sender，value是*SignedObservation
 	repgen.leaderState.observe[sender] = &msg.SignedObservation
 
 	//upon (|{p_j ∈ P| observe[j] != ⊥}| > 2f) ∧ (phase = OBSERVE)
 	switch repgen.leaderState.phase {
+	// 每当一个收到的observation的签名通过验证时，leader会统计当前的observationCount
 	case phaseObserve:
 		observationCount := 0 // FUTUREWORK: Make this count constant-time with state counter
 		for _, so := range repgen.leaderState.observe {
@@ -193,8 +196,32 @@ func (repgen *reportGenerationState) eventTGraceTimeout() {
 	sort.Slice(asos, func(i, j int) bool {
 		return asos[i].SignedObservation.Observation.Less(asos[j].SignedObservation.Observation)
 	})
+
+	// 记录leader收集到的每个Observation的数值
+	for i, aso := range asos {
+		repgen.logger.Debug("Observations actually collected by the leader", commontypes.LogFields{
+			"round":       repgen.leaderState.r,
+			"index":       i,
+			"observer":    aso.Observer,
+			"observation": aso.SignedObservation.Observation.RawObservation().String(),
+		})
+	}
+
+	// 只选择2f+1个数值最大的Observation
+	requiredCount := 2*repgen.config.F + 1
+	if len(asos) > requiredCount {
+		// 选择最后2f+1个（即数值最大的2f+1个）
+		asos = asos[len(asos)-requiredCount:]
+		repgen.logger.Debug("Selected the 2f+1 largest observation values", commontypes.LogFields{
+			"round":                repgen.leaderState.r,
+			"totalObservations":    len(repgen.leaderState.observe),
+			"selectedObservations": len(asos),
+		})
+	}
+
 	repgen.netSender.Broadcast(MessageReportReq{
 		repgen.e,
+		// 此处广播的消息中的Round是leaderState.r
 		repgen.leaderState.r,
 		asos,
 	})
@@ -241,14 +268,17 @@ func (repgen *reportGenerationState) messageReport(msg MessageReport, sender com
 	}
 
 	repgen.leaderState.report[sender] = &msg.Report
+	// 每次存入一个report都要进行下面的检查
 
 	// upon exists R s.t. |{p_j ∈ P | report[j]=(R,·)}| > f ∧ phase = REPORT
 	{ // FUTUREWORK: make it non-quadratic time
 		sigs := [][]byte{}
 		for _, report := range repgen.leaderState.report {
 			if report == nil {
+				// 注意repgen.leaderState.report这个切片的索引是sender，因此这个切片中可能会有一部分key对应的value是空值
 				continue
 			}
+			// 下面这里比对的是report中的AttributedObservations
 			if report.AttributedObservations.Equal(msg.Report.AttributedObservations) {
 				sigs = append(sigs, report.Signature)
 			} else {
@@ -264,6 +294,7 @@ func (repgen *reportGenerationState) messageReport(msg MessageReport, sender com
 			repgen.netSender.Broadcast(MessageFinal{
 				repgen.e,
 				repgen.leaderState.r,
+				// 根据上下文，感觉AttestedReportMany的含义是report中仅仅包含一个签名，AttestedReportOne中包含多个签名
 				AttestedReportMany{
 					msg.Report.AttributedObservations,
 					sigs,
